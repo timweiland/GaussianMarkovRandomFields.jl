@@ -3,9 +3,10 @@
 # R-INLA fits the same data), then time a Gaussian approximation of the posterior plus all
 # latent marginal variances at fixed hyperparameters.
 #
-#   julia --project=paper/benchmark paper/benchmark/fit_gmrfs.jl <workdir>
+#   julia --project=paper/benchmark paper/benchmark/fit_gmrfs.jl <workdir> [threads]
 #
-# Single-threaded (one BLAS thread), to match fit_rinla.R.
+# [threads] (default 1) sets the number of BLAS threads, which CHOLMOD's supernodal
+# factorization uses.
 
 using GaussianMarkovRandomFields, Distributions
 using Ferrite, FerriteGmsh, Gmsh, LibGEOS
@@ -35,8 +36,8 @@ function fit(latent, obs_model, y)
     return mean(post), var(post)
 end
 
-function main(workdir)
-    BLAS.set_num_threads(1)
+function main(workdir, threads)
+    BLAS.set_num_threads(threads)
     rows = DataFrame()
     for d in sort(filter(startswith("level_"), readdir(workdir)); by = s -> parse(Int, s[7:end]))
         dir = joinpath(workdir, d)
@@ -63,15 +64,15 @@ function main(workdir)
 
         push!(
             rows, (;
-                level = parse(Int, d[7:end]), n = length(field), m = length(counts),
+                level = parse(Int, d[7:end]), n = length(field), m = length(counts), threads,
                 t_first, t_median = median(times), t_min = minimum(times),
             )
         )
         println(rows[end, :])
         flush(stdout)
     end
-    CSV.write(joinpath(workdir, "gmrfs_times.csv"), rows)
+    CSV.write(joinpath(workdir, "gmrfs_times_t$(threads).csv"), rows)
     return rows
 end
 
-main(ARGS[1])
+main(ARGS[1], length(ARGS) >= 2 ? parse(Int, ARGS[2]) : 1)
