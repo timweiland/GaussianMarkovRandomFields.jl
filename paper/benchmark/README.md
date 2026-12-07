@@ -8,18 +8,25 @@ mesh, fit the same counts, and compute the same quantity: R-INLA runs with fixed
 hyperparameters, the `"gaussian"` strategy and the variational-Bayes mean correction
 disabled. `compare.jl` checks that the two latent posteriors agree node by node.
 
-Both engines run single-threaded. With fixed hyperparameters, R-INLA's outer threads
-have nothing to parallelise, and its inner threads only apply to the PARDISO solver.
+R-INLA runs with either of its sparse solvers: PARDISO, which needs a licence (free for
+academic use, see `inla.pardiso()`), or its built-in TAUCS fallback. Both engines take an
+optional thread count: BLAS threads for CHOLMOD in GaussianMarkovRandomFields.jl, and
+R-INLA's inner threads, which only PARDISO uses. With fixed hyperparameters, R-INLA's
+outer threads have nothing to parallelise.
 
 ```sh
 Rscript paper/benchmark/gen_meshes.R paper/benchmark/_workdir
-julia --project=paper/benchmark paper/benchmark/fit_gmrfs.jl paper/benchmark/_workdir
-(cd paper/benchmark && Rscript fit_rinla.R _workdir)
+julia --project=paper/benchmark paper/benchmark/fit_gmrfs.jl paper/benchmark/_workdir 1
+(cd paper/benchmark && Rscript fit_rinla.R _workdir pardiso 1)
+(cd paper/benchmark && Rscript fit_rinla.R _workdir taucs 1)
+julia --project=paper/benchmark paper/benchmark/fit_gmrfs.jl paper/benchmark/_workdir 8
+(cd paper/benchmark && Rscript fit_rinla.R _workdir pardiso 8)
 julia --project=paper/benchmark paper/benchmark/compare.jl paper/benchmark/_workdir
 ```
 
-`fit_gmrfs.jl` also simulates the counts and writes them for `fit_rinla.R`, so it must
-run first. Times are medians over repeated fits, warm for GaussianMarkovRandomFields.jl
+`fit_gmrfs.jl` also simulates the counts (with a fixed seed) and writes them for
+`fit_rinla.R`, so it must run first. `compare.jl` pairs each R-INLA run with the
+GaussianMarkovRandomFields.jl run that used the same number of threads. Times are medians over repeated fits, warm for GaussianMarkovRandomFields.jl
 (after compilation; the first fit is reported separately as `t_first`). For R-INLA,
 `results.csv` reports three times:
 
@@ -29,7 +36,5 @@ run first. Times are medians over repeated fits, warm for GaussianMarkovRandomFi
 - `rinla_compute_s`: the binary's own timing of its approximate inference
   ("Approx inference (total)" in `cpu.intern`), which is the computation itself and the
   fair counterpart of the GaussianMarkovRandomFields.jl time.
-
-Without a PARDISO licence, R-INLA uses its built-in TAUCS solver, as it did here.
 
 `results.csv` was produced on an Apple M1 Max with Julia 1.10.10 and R-INLA 25.6.7.

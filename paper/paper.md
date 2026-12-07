@@ -101,9 +101,9 @@ Linear solves are delegated to LinearSolve.jl [@kimmerer2026linearsolve], so use
 AD is provided through package extensions for ForwardDiff.jl, Zygote.jl/ChainRulesCore.jl, Enzyme.jl and Mooncake.jl, with chain rules written at the GMRF-construction level so gradients flow through composed models.
 This split (abstract core, composable solver backends, AD via extensions) keeps optional dependencies optional while preserving extensibility.
 
-To assess performance, we timed a Gaussian approximation with all latent marginal variances for a Poisson model with a Matérn SPDE prior at fixed hyperparameters against R-INLA [@rueApproximateBayesianInference2009], on identical meshes and data and single-threaded.
+To assess performance, we timed a Gaussian approximation with all latent marginal variances for a Poisson model with a Matérn SPDE prior at fixed hyperparameters against R-INLA [@rueApproximateBayesianInference2009], on identical meshes and data.
 The two posteriors agree to within $10^{-7}$.
-Measured against R-INLA's own timing of its inference, which excludes its R-side preparation and solver start-up, `GaussianMarkovRandomFields.jl` was 3.4 to 4.2 times faster for latent dimensions from 529 to 57,030 (1.8 s versus 5.9 s at the largest), with R-INLA using its default TAUCS solver.
+Comparing each engine in its fastest configuration we measured (R-INLA with its PARDISO or TAUCS solver and up to eight threads, `GaussianMarkovRandomFields.jl` with CHOLMOD on a single thread) and using R-INLA's own timing of its inference, which excludes its R-side preparation and solver start-up, `GaussianMarkovRandomFields.jl` was 2.6 to 4.0 times faster for latent dimensions from 529 to 57,030 (1.8 s versus 4.7 s at the largest).
 The benchmark scripts are in the repository's `paper/benchmark` directory.
 
 # Research Impact Statement

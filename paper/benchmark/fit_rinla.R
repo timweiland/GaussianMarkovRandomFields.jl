@@ -2,15 +2,21 @@
 # counts simulated by fit_gmrfs.jl, and time a Gaussian approximation of the posterior with
 # all latent marginals at the same fixed hyperparameters.
 #
-#   Rscript fit_rinla.R <workdir>   (run after fit_gmrfs.jl has written y.csv)
+#   Rscript fit_rinla.R <workdir> <solver> [threads]   (run after fit_gmrfs.jl)
 #
-# Single-threaded: with fixed hyperparameters, R-INLA's outer threads have nothing to
-# parallelise, and its inner threads only apply to the PARDISO solver.
+# <solver> is "pardiso" (needs a PARDISO licence) or "taucs", R-INLA's fallback. [threads]
+# (default 1) sets R-INLA's inner threads, which only the PARDISO solver uses; the outer
+# threads have nothing to parallelise with fixed hyperparameters.
 
 suppressPackageStartupMessages(library(INLA))
 
 argv <- commandArgs(trailingOnly = TRUE)
 out <- if (length(argv) >= 1) argv[1] else "_workdir"
+solver <- if (length(argv) >= 2) argv[2] else "pardiso"
+threads <- if (length(argv) >= 3) as.integer(argv[3]) else 1L
+stopifnot(solver %in% c("pardiso", "taucs"))
+# R-INLA silently falls back to TAUCS if PARDISO is unavailable, so check up front.
+if (solver == "pardiso") stopifnot(grepl("SUCCESS", inla.pardiso.check()))
 
 RANGE <- 0.3
 SIGMA <- 1.0
@@ -49,7 +55,8 @@ for (level in levels) {
             # correction: the same computation as fit_gmrfs.jl.
             control.mode = list(theta = c(log(RANGE), log(SIGMA)), fixed = TRUE),
             control.inla = list(strategy = "gaussian", int.strategy = "eb", control.vb = list(enable = FALSE)),
-            num.threads = "1:1"
+            control.compute = list(smtp = solver),
+            num.threads = sprintf("1:%d", threads)
         )
     }
 
@@ -63,14 +70,14 @@ for (level in levels) {
         compute[r] <- inference_seconds(res)
     }
     fs <- res$summary.random$spatial
-    write.csv(data.frame(mean = fs$mean, sd = fs$sd), file.path(d, "rinla_field_summary.csv"), row.names = FALSE)
+    write.csv(data.frame(mean = fs$mean, sd = fs$sd), file.path(d, sprintf("rinla_%s_field_summary.csv", solver)), row.names = FALSE)
 
     rows[[length(rows) + 1]] <- data.frame(
-        level = level, n = mesh$n, m = length(y),
+        level = level, n = mesh$n, m = length(y), solver = solver, threads = threads,
         t_median = median(walls), t_min = min(walls), running_median = median(running),
         compute_median = median(compute)
     )
     print(rows[[length(rows)]])
 }
-write.csv(do.call(rbind, rows), file.path(out, "rinla_times.csv"), row.names = FALSE)
+write.csv(do.call(rbind, rows), file.path(out, sprintf("rinla_%s_times_t%d.csv", solver, threads)), row.names = FALSE)
 cat(sprintf("INLA version %s\n", as.character(packageVersion("INLA"))))
