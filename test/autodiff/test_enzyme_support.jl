@@ -452,6 +452,24 @@ end
         @test occursin("WorkspaceGMRF", sprint(showerror, err))
     end
 
+    @testset "AutoDiff likelihoods are refused in gaussian_approximation" begin
+        # Their Hessian is itself computed by AD, which reverse mode cannot differentiate
+        # through. The refusal fires before anything is evaluated, so a dense ForwardDiff
+        # Hessian is enough here.
+        ad_lik = AutoDiffObservationModel(
+            (x; y) -> sum(y .* x .- exp.(x)); n_latent = n, hessian_backend = AutoForwardDiff(),
+        )(rand(0:3, n))
+        f = θ -> logpdf(gaussian_approximation(cholmod_gmrf(θ), ad_lik), z)
+        err = try
+            DifferentiationInterface.gradient(f, ENZYME, copy(θ))
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("AutoDiff observation likelihoods", sprint(showerror, err))
+    end
+
     @testset "AutoDiffLatentPrior capturing data under a Const annotation" begin
         # The `AutoDiffLatentPrior` docstring recommends `function_annotation = Enzyme.Const`
         # for a log-density that captures a mutable array: without an annotation, Enzyme

@@ -1,7 +1,9 @@
 using Test
 using GaussianMarkovRandomFields
 import DifferentiationInterface as DI
-using ForwardDiff
+using ForwardDiff, FiniteDiff, Zygote
+using SparseConnectivityTracer, SparseMatrixColorings
+using LinearAlgebra, SparseArrays, Random
 
 @testset "AutoDiff Likelihood System" begin
 
@@ -275,4 +277,63 @@ end
     f(x; σ = 1.0) = -sum(abs2, x) / (2σ^2)
     @test AutoDiffObservationModel(f; n_latent = 2, hyperparams = (:σ,)).grad_backend isa DI.AutoForwardDiff
     @test AutoDiffLatentPrior(f; n = 2, hyperparams = (:σ,)).grad_backend isa DI.AutoForwardDiff
+end
+
+@testset "Hyperparameter gradients through gaussian_approximation" begin
+    # A 2D grid Laplacian, so the posterior precision has Cholesky fill-in.
+    m = 4
+    n = m^2
+    D = spdiagm(-1 => -ones(m - 1), 0 => 2 * ones(m), 1 => -ones(m - 1))
+    L = kron(D, sparse(I, m, m)) + kron(sparse(I, m, m), D)
+    Q(τ) = sparse(τ * (L + I))
+    Random.seed!(3)
+    y = rand(0:6, n)
+    # Poisson counts with an exposure scale `s`, written by hand so that the Hessian of
+    # the log-likelihood is computed by AD with the default sparse backend.
+    poisson_loglik(x; y, s) = sum(y .* (x .+ log(s)) .- s .* exp.(x))
+    model = AutoDiffObservationModel(poisson_loglik; n_latent = n, hyperparams = (:s,))
+
+    function laplace(prior, lik)
+        post = gaussian_approximation(prior, lik)
+        x = mean(post)
+        return logpdf(prior, x) + loglik(x, lik) - logpdf(post, x)
+    end
+
+    @testset "sparsity pattern is detected once, on primal values" begin
+        lik = model(y; s = ForwardDiff.Dual(0.8, 1.0))
+        @test lik.hess_backend isa DI.ADTypes.AutoSparse
+        @test DI.ADTypes.sparsity_detector(lik.hess_backend) isa DI.ADTypes.KnownHessianSparsityDetector
+    end
+
+    ws = GMRFWorkspace(Q(1.3))
+    cases = [
+        ("GMRF prior, prior precision", t -> laplace(GMRF(zeros(n), Q(exp(t[1]))), model(y; s = 0.8)), [0.3]),
+        ("GMRF prior, likelihood hyperparameter", t -> laplace(GMRF(zeros(n), Q(1.3)), model(y; s = exp(t[1]))), [0.3]),
+        ("GMRF prior, both", t -> laplace(GMRF(zeros(n), Q(exp(t[1]))), model(y; s = exp(t[2]))), [0.3, -0.2]),
+        (
+            "ConstrainedGMRF prior, likelihood hyperparameter",
+            t -> laplace(ConstrainedGMRF(GMRF(zeros(n), Q(1.3)), ones(1, n), [0.0]), model(y; s = exp(t[1]))),
+            [0.3],
+        ),
+        (
+            "WorkspaceGMRF prior, likelihood hyperparameter",
+            t -> laplace(WorkspaceGMRF(zeros(n), Q(1.3), ws), model(y; s = exp(t[1]))),
+            [0.3],
+        ),
+    ]
+    @testset "ForwardDiff matches finite differences: $name" for (name, f, θ) in cases
+        @test ForwardDiff.gradient(f, θ) ≈ FiniteDiff.finite_difference_gradient(f, θ) rtol = 1.0e-6
+    end
+
+    @testset "reverse mode refuses with an actionable error" begin
+        f = first(cases)[2]
+        err = try
+            Zygote.gradient(f, [0.3])
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("AutoDiff observation likelihoods", sprint(showerror, err))
+    end
 end

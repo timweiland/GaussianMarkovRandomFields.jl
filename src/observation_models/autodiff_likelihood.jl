@@ -162,10 +162,13 @@ reverse-mode backend such as `AutoMooncake()` or `AutoEnzyme()` is faster.
 `loggrad`/`loghessian` compose with an outer AD pass even when a `Dual` enters through `x`,
 the `y` payload, or a hyperparameter — the AD operator is prepared at the resulting compute
 eltype. The AD-carrying value must reach the likelihood as a `Number` or array of `Number`s;
-`Dual`s buried inside an opaque `y` (a `Tuple`/`NamedTuple`/struct) are not detected. For an
-outer pass that enters through `y`, use a dense or fixed-pattern
-(`KnownHessianSparsityDetector`) Hessian backend — the default `TracerSparsityDetector`
-sparse backend cannot trace a `Dual` captured through `y`.
+`Dual`s buried inside an opaque `y` (a `Tuple`/`NamedTuple`/struct) are not detected. A
+sparse Hessian backend detects its sparsity pattern once, on the primal values, when the
+likelihood is built, so the pattern does not depend on the outer pass.
+
+Hyperparameter gradients through `gaussian_approximation` need forward mode (ForwardDiff)
+or finite differences. Reverse-mode backends are refused there with an error, because the
+posterior precision contains this likelihood's Hessian, which is itself computed by AD.
 
 ## `diagonal_hessian_safe`
 
@@ -213,6 +216,53 @@ function AutoDiffLikelihood(
         pointwise_loglik_func = nothing,
         diagonal_hessian_safe::Bool = false,
     )
+    # Resolving the Hessian backend (with its warnings and sparsity detection) and the
+    # eager preparation below are setup, not part of the computation: hide them from AD so
+    # that an outer reverse-mode pass building the likelihood does not try to differentiate
+    # them. (The Mooncake extension marks both helpers as having zero derivative.)
+    hessian_backend = ChainRulesCore.ignore_derivatives() do
+        _resolve_hessian_backend(
+            hessian_backend, grad_backend, loglik_func, n_latent, y, hyperparams,
+            pointwise_loglik_func, diagonal_hessian_safe,
+        )
+    end
+    obs_lik = AutoDiffLikelihood(
+        loglik_func, grad_backend, hessian_backend, _ADPrepCache(n_latent),
+        pointwise_loglik_func, y, hyperparams, diagonal_hessian_safe
+    )
+    ChainRulesCore.ignore_derivatives(() -> _prepare_autodiff_likelihood!(obs_lik))
+    return obs_lik
+end
+
+# Reverse-mode AD through `gaussian_approximation` differentiates `loghessian`, which for an
+# `AutoDiffLikelihood` is itself computed by AD: reverse mode would have to differentiate the
+# Hessian machinery (preparation, colouring, decompression). The `gaussian_approximation`
+# rules check this and raise `_reverse_mode_ad_hessian_error` instead of failing deep in AD
+# internals.
+_has_ad_hessian(::ObservationLikelihood) = false
+_has_ad_hessian(::AutoDiffLikelihood) = true
+_has_ad_hessian(lik::CompositeLikelihood) = any(_has_ad_hessian, lik.components)
+_has_ad_hessian(lik::LinearlyTransformedLikelihood) = _has_ad_hessian(lik.base_likelihood)
+
+function _reverse_mode_ad_hessian_error()
+    throw(
+        ArgumentError(
+            "Reverse-mode automatic differentiation through `gaussian_approximation` is not " *
+                "supported for AutoDiff observation likelihoods. The posterior precision contains " *
+                "the likelihood's Hessian, which is itself computed by automatic differentiation, " *
+                "and reverse-mode backends cannot differentiate through that computation.\n" *
+                "Use forward-mode AD (ForwardDiff) for the hyperparameters instead, which is exact " *
+                "and efficient for a handful of hyperparameters, or finite differences."
+        )
+    )
+end
+
+# The Hessian backend an AutoDiffLikelihood actually uses: the gradient backend when none
+# is given (with a warning), and a sparse backend's pattern fixed on the primal values.
+function _resolve_hessian_backend(
+        hessian_backend, grad_backend, loglik_func, n_latent, y, hyperparams,
+        pointwise_loglik_func, diagonal_hessian_safe,
+    )
     if hessian_backend === nothing
         hessian_backend = grad_backend
         @warn "Hessian backend has type $(typeof(hessian_backend)) which may produce dense Hessians!!"
@@ -222,18 +272,43 @@ function AutoDiffLikelihood(
             "`loghessian` will compute the full Hessian via `DI.hessian`. Set `diagonal_hessian_safe=true` only " *
             "if every pointwise term `i` depends solely on `x[i]` (e.g. `y[i] ~ Family(x[i])`)." maxlog = 1
     end
-    obs_lik = AutoDiffLikelihood(
-        loglik_func, grad_backend, hessian_backend, _ADPrepCache(n_latent),
-        pointwise_loglik_func, y, hyperparams, diagonal_hessian_safe
-    )
-    # Eagerly populate the Float64 prep entry. Construction and runtime calls
-    # both go through `_build_call(obs_lik)` so the prep is keyed on the same
-    # callable type as future evaluations — DI's PreparationMismatchError
-    # check on closure identity is satisfied.
+    return _fixed_pattern_hessian_backend(hessian_backend, loglik_func, n_latent, y, hyperparams)
+end
+
+# Eagerly populate the Float64 prep entry. Construction and runtime calls both go through
+# `_build_call(obs_lik)` so the prep is keyed on the same callable type as future
+# evaluations — DI's PreparationMismatchError check on closure identity is satisfied.
+function _prepare_autodiff_likelihood!(obs_lik::AutoDiffLikelihood)
     f = _build_call(obs_lik)
-    _get_or_prepare_grad!(obs_lik.prep_cache, f, grad_backend, Float64)
-    _get_or_prepare_hess!(obs_lik.prep_cache, f, hessian_backend, Float64)
-    return obs_lik
+    _get_or_prepare_grad!(obs_lik.prep_cache, f, obs_lik.grad_backend, Float64)
+    _get_or_prepare_hess!(obs_lik.prep_cache, f, obs_lik.hess_backend, Float64)
+    return nothing
+end
+
+"""
+    _fixed_pattern_hessian_backend(backend, loglik_func, n_latent, y, hyperparams)
+
+Replace a sparse Hessian backend whose sparsity detector traces the log-likelihood by one
+with the detected pattern fixed. The detector cannot trace a function whose captured data
+or hyperparameters carry AD partials from an outer pass, but the pattern only depends on
+the structure of the log-likelihood. So it is detected once here, on the primal values,
+and every later preparation, at any eltype, reuses it. Dense backends and backends with an
+already known pattern are returned unchanged.
+"""
+function _fixed_pattern_hessian_backend(backend, loglik_func, n_latent, y, hyperparams)
+    backend isa DI.ADTypes.AutoSparse || return backend
+    detector = DI.ADTypes.sparsity_detector(backend)
+    detector isa DI.ADTypes.KnownHessianSparsityDetector && return backend
+    y_primal = _strip_ad_partials(y)
+    hp_primal = _strip_ad_partials_hyperparams(hyperparams)
+    f = (y === nothing && isempty(hyperparams)) ? loglik_func :
+        x -> loglik_func(x; y = y_primal, hp_primal...)
+    pattern = DI.ADTypes.hessian_sparsity(f, zeros(n_latent), detector)
+    return DI.ADTypes.AutoSparse(
+        DI.ADTypes.dense_ad(backend);
+        sparsity_detector = DI.ADTypes.KnownHessianSparsityDetector(pattern),
+        coloring_algorithm = DI.ADTypes.coloring_algorithm(backend),
+    )
 end
 
 """

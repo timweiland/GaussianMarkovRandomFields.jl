@@ -35,7 +35,7 @@ using LinearSolve
 using Random
 using Statistics: var
 using DifferentiationInterface
-using FiniteDiff, Mooncake, MooncakeSparse
+using FiniteDiff, ForwardDiff, Mooncake, MooncakeSparse
 using ReTest: @testset, @test
 
 const MOONCAKE = AutoMooncake()
@@ -63,6 +63,14 @@ mooncake_cholmod_gmrf(θ) =
 # be refused as well.
 mooncake_default_gmrf(θ) = GMRF(mooncake_μ(θ), mooncake_Q(θ))
 mooncake_chordal_gmrf(θ) = ChordalGMRF(mooncake_μ(θ), mooncake_Q(θ))
+
+# An observation likelihood whose Hessian is itself computed by AD. Reverse mode refuses
+# it in `gaussian_approximation` before evaluating anything, so a dense ForwardDiff
+# Hessian is enough here.
+const MOONCAKE_AD_LIK = AutoDiffObservationModel(
+    (x; y) -> sum(y .* x .- exp.(x)); n_latent = MOONCAKE_N, hessian_backend = AutoForwardDiff(),
+)(rand(Random.Xoshiro(1), 0:3, MOONCAKE_N))
+mooncake_ad_lik_objective(θ) = logdetcov(gaussian_approximation(mooncake_chordal_gmrf(θ), MOONCAKE_AD_LIK))
 
 """
 Is `e` this package's refusal, as opposed to an error Mooncake raised itself?
@@ -206,5 +214,16 @@ mooncake_refusal(e) = e isa ArgumentError && occursin("ChordalGMRF", sprint(show
             @test grad ≈ reference rtol = 1.0e-4
             @test !iszero(grad)
         end
+    end
+
+    @testset "AutoDiff likelihoods are refused in gaussian_approximation" begin
+        err = try
+            DifferentiationInterface.gradient(mooncake_ad_lik_objective, MOONCAKE, copy(θ))
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("AutoDiff observation likelihoods", sprint(showerror, err))
     end
 end
