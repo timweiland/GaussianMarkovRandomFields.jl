@@ -53,12 +53,11 @@ end
 # to build the Dual-valued mode.
 function _dual_type_from_obs_lik(lik::GMRFs.AutoDiffLikelihood)
     _outer_tag_and_npartials(lik.hyperparams)  # all Duals must come from one outer pass
-    for v in values(lik.hyperparams)
-        v isa ForwardDiff.Dual && return typeof(v)
-        v isa AbstractArray{<:ForwardDiff.Dual} && return eltype(v)
-    end
-    return
+    return _dual_type_of(first(Iterators.filter(GMRFs._carries_ad_partials, values(lik.hyperparams))))
 end
+
+_dual_type_of(v::ForwardDiff.Dual) = typeof(v)
+_dual_type_of(v::AbstractArray{<:ForwardDiff.Dual}) = eltype(v)
 
 _hp_entry_tag_npartials(v::ForwardDiff.Dual) =
     ForwardDiff.tagtype(typeof(v)), ForwardDiff.npartials(typeof(v))

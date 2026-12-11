@@ -292,6 +292,9 @@ end
     # the log-likelihood is computed by AD with the default sparse backend.
     poisson_loglik(x; y, s) = sum(y .* (x .+ log(s)) .- s .* exp.(x))
     model = AutoDiffObservationModel(poisson_loglik; n_latent = n, hyperparams = (:s,))
+    # The same likelihood with one exposure per observation: a vector-valued hyperparameter.
+    poisson_loglik_vec(x; y, s) = sum(y .* (x .+ log.(s)) .- s .* exp.(x))
+    model_vec = AutoDiffObservationModel(poisson_loglik_vec; n_latent = n, hyperparams = (:s,))
 
     function laplace(prior, lik)
         post = gaussian_approximation(prior, lik)
@@ -305,11 +308,26 @@ end
         @test DI.ADTypes.sparsity_detector(lik.hess_backend) isa DI.ADTypes.KnownHessianSparsityDetector
     end
 
+    @testset "a known sparsity pattern is kept as given" begin
+        known = DI.AutoSparse(
+            DI.AutoForwardDiff();
+            sparsity_detector = DI.ADTypes.KnownHessianSparsityDetector(sparse(Diagonal(trues(n)))),
+            coloring_algorithm = GreedyColoringAlgorithm(),
+        )
+        model_known = AutoDiffObservationModel(poisson_loglik; n_latent = n, hyperparams = (:s,), hessian_backend = known)
+        @test model_known(y; s = 0.8).hess_backend === known
+    end
+
     ws = GMRFWorkspace(Q(1.3))
     cases = [
         ("GMRF prior, prior precision", t -> laplace(GMRF(zeros(n), Q(exp(t[1]))), model(y; s = 0.8)), [0.3]),
         ("GMRF prior, likelihood hyperparameter", t -> laplace(GMRF(zeros(n), Q(1.3)), model(y; s = exp(t[1]))), [0.3]),
         ("GMRF prior, both", t -> laplace(GMRF(zeros(n), Q(exp(t[1]))), model(y; s = exp(t[2]))), [0.3, -0.2]),
+        (
+            "GMRF prior, vector-valued likelihood hyperparameter",
+            t -> laplace(GMRF(zeros(n), Q(1.3)), model_vec(y; s = exp(t[1]) .* ones(n))),
+            [0.3],
+        ),
         (
             "ConstrainedGMRF prior, likelihood hyperparameter",
             t -> laplace(ConstrainedGMRF(GMRF(zeros(n), Q(1.3)), ones(1, n), [0.0]), model(y; s = exp(t[1]))),
@@ -325,8 +343,13 @@ end
         @test ForwardDiff.gradient(f, θ) ≈ FiniteDiff.finite_difference_gradient(f, θ) rtol = 1.0e-6
     end
 
-    @testset "reverse mode refuses with an actionable error" begin
-        f = first(cases)[2]
+    # The wrappers are built in the body: a `@testset for` header can't see the locals above.
+    @testset "reverse mode refuses with an actionable error: $name" for name in
+        ("plain", "linearly transformed", "composite")
+        wrap = name == "plain" ? identity :
+            name == "linearly transformed" ? (lik -> LinearlyTransformedLikelihood(lik, sparse(1.0I, n, n))) :
+            (lik -> CompositeLikelihood((lik,)))
+        f = t -> laplace(GMRF(zeros(n), Q(exp(t[1]))), wrap(model(y; s = 0.8)))
         err = try
             Zygote.gradient(f, [0.3])
             nothing

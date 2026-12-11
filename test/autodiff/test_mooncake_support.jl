@@ -36,6 +36,7 @@ using Random
 using Statistics: var
 using DifferentiationInterface
 using FiniteDiff, ForwardDiff, Mooncake, MooncakeSparse
+using SparseConnectivityTracer, SparseMatrixColorings
 using ReTest: @testset, @test
 
 const MOONCAKE = AutoMooncake()
@@ -71,6 +72,9 @@ const MOONCAKE_AD_LIK = AutoDiffObservationModel(
     (x; y) -> sum(y .* x .- exp.(x)); n_latent = MOONCAKE_N, hessian_backend = AutoForwardDiff(),
 )(rand(Random.Xoshiro(1), 0:3, MOONCAKE_N))
 mooncake_ad_lik_objective(θ) = logdetcov(gaussian_approximation(mooncake_chordal_gmrf(θ), MOONCAKE_AD_LIK))
+# Likewise for nonlinear least squares, whose Gauss–Newton Jacobian is computed by AD.
+const MOONCAKE_NLSQ_LIK = NonlinearLeastSquaresModel(x -> x .^ 2, MOONCAKE_N)(ones(MOONCAKE_N); σ = 0.5)
+mooncake_nlsq_objective(θ) = logdetcov(gaussian_approximation(mooncake_chordal_gmrf(θ), MOONCAKE_NLSQ_LIK))
 
 """
 Is `e` this package's refusal, as opposed to an error Mooncake raised itself?
@@ -216,14 +220,21 @@ mooncake_refusal(e) = e isa ArgumentError && occursin("ChordalGMRF", sprint(show
         end
     end
 
-    @testset "AutoDiff likelihoods are refused in gaussian_approximation" begin
-        err = try
-            DifferentiationInterface.gradient(mooncake_ad_lik_objective, MOONCAKE, copy(θ))
-            nothing
-        catch e
-            e
+    @testset "Likelihoods with AD-computed derivatives are refused in gaussian_approximation" begin
+        # A plain loop rather than `@testset for`: Mooncake on Julia 1.10 trips over
+        # functions captured in a `@testset for` header.
+        for (objective, message) in (
+                (mooncake_ad_lik_objective, "AutoDiff observation likelihoods"),
+                (mooncake_nlsq_objective, "NonlinearLeastSquares"),
+            )
+            err = try
+                DifferentiationInterface.gradient(objective, MOONCAKE, copy(θ))
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            @test occursin(message, sprint(showerror, err))
         end
-        @test err isa ArgumentError
-        @test occursin("AutoDiff observation likelihoods", sprint(showerror, err))
     end
 end
