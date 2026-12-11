@@ -113,6 +113,12 @@ end
         obslik::ObservationLikelihood;
         kwargs...
     )
+    # Likelihoods whose derivatives are themselves computed by AD can't be differentiated
+    # in reverse mode here; refuse with the same errors as the ChainRules and Enzyme rules.
+    GaussianMarkovRandomFields._has_gauss_newton_jacobian(obslik) &&
+        GaussianMarkovRandomFields._reverse_mode_gauss_newton_error()
+    GaussianMarkovRandomFields._has_ad_hessian(obslik) &&
+        GaussianMarkovRandomFields._reverse_mode_ad_hessian_error()
     posterior = gaussian_approximation_notangent(prior, obslik; kwargs...)
     x_star = mean(posterior)
 
@@ -123,6 +129,16 @@ end
 
     return ChordalGMRF(x_corrected, Q_post, posterior.F)
 end
+
+# Building an AutoDiffLikelihood detects its Hessian sparsity and prepares its AD
+# operators. That setup has no derivative and takes a lock (a `try`/`finally`), which
+# Mooncake cannot differentiate through.
+Mooncake.@zero_adjoint MinimalCtx Tuple{
+    typeof(GaussianMarkovRandomFields._resolve_hessian_backend), Any, Any, Any, Any, Any, Any, Any, Any,
+}
+Mooncake.@zero_adjoint MinimalCtx Tuple{
+    typeof(GaussianMarkovRandomFields._prepare_autodiff_likelihood!), Any,
+}
 
 include("mooncake/unsupported.jl")
 

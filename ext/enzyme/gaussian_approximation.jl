@@ -70,6 +70,7 @@ function EnzymeRules.augmented_primal(
     # somewhere inside Enzyme.
     GMRFs._has_gauss_newton_jacobian(obs_lik.val) &&
         GMRFs._reverse_mode_gauss_newton_error()
+    GMRFs._has_ad_hessian(obs_lik.val) && GMRFs._reverse_mode_ad_hessian_error()
     enzyme_check_supported("gaussian_approximation", prior_gmrf.val)
 
     posterior = gaussian_approximation(prior_gmrf.val, obs_lik.val)

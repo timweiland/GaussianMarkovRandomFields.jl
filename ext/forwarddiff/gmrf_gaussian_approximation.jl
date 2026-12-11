@@ -138,6 +138,20 @@ function GMRFs.gaussian_approximation(
     return _forwarddiff_gaussian_approximation_obs_dual(prior_gmrf, obs_lik; kwargs...)
 end
 
+# Float64 prior + AutoDiffLikelihood: the IFT when its hyperparameters carry Duals, the
+# ordinary Newton iteration otherwise.
+function GMRFs.gaussian_approximation(
+        prior_gmrf::GMRF{Float64}, obs_lik::GMRFs.AutoDiffLikelihood; kwargs...
+    )
+    _is_dual_autodifflik(obs_lik) &&
+        return _forwarddiff_gaussian_approximation_obs_dual(prior_gmrf, obs_lik; kwargs...)
+    return invoke(
+        GMRFs.gaussian_approximation,
+        Tuple{Union{GMRF, GMRFs.ConstrainedGMRF, GMRFs.ChordalGMRF}, GMRFs.ObservationLikelihood},
+        prior_gmrf, obs_lik; kwargs...
+    )
+end
+
 # Disambiguation: conjugate Normal with Dual σ + Float64 prior
 function GMRFs.gaussian_approximation(
         prior_gmrf::GMRF{Float64},

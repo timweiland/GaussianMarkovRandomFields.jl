@@ -48,6 +48,17 @@ function _outer_tag_and_npartials(hp::NamedTuple)
     return Tag, N
 end
 
+# The Dual type carried by an AutoDiffLikelihood's hyperparameters, which the IFT path for
+# plain and constrained GMRF priors (`_forwarddiff_gaussian_approximation_obs_dual`) uses
+# to build the Dual-valued mode.
+function _dual_type_from_obs_lik(lik::GMRFs.AutoDiffLikelihood)
+    _outer_tag_and_npartials(lik.hyperparams)  # all Duals must come from one outer pass
+    return _dual_type_of(first(Iterators.filter(GMRFs._carries_ad_partials, values(lik.hyperparams))))
+end
+
+_dual_type_of(v::ForwardDiff.Dual) = typeof(v)
+_dual_type_of(v::AbstractArray{<:ForwardDiff.Dual}) = eltype(v)
+
 _hp_entry_tag_npartials(v::ForwardDiff.Dual) =
     ForwardDiff.tagtype(typeof(v)), ForwardDiff.npartials(typeof(v))
 _hp_entry_tag_npartials(v::AbstractArray{<:ForwardDiff.Dual}) =
