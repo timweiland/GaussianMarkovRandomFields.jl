@@ -41,11 +41,8 @@ Base.eltype(::InformationVector{T}) where {T} = T
 #
 #    AbstractGMRF
 #
-#    Abstract type for Gaussian Markov Random Fields
-#    Each subtype must implement the following methods:
-#    - length
-#    - mean
-#    - precision_map
+#    Abstract type for Gaussian Markov Random Fields. The methods a subtype must
+#    implement are listed in the docstring below.
 #
 ########################################################
 """
@@ -54,6 +51,17 @@ Base.eltype(::InformationVector{T}) where {T} = T
 A [Gaussian Markov Random Field](https://en.wikipedia.org/wiki/Markov_random_field#Gaussian) 
 (GMRF) is a special case of a multivariate normal distribution where the precision matrix
 is sparse. The zero entries in the precision correspond to conditional independencies.
+
+# Implementing a GMRF type
+
+A subtype must implement
+- `mean(d)`: the mean vector,
+- [`precision_map`](@ref)`(d)`: the precision, as a matrix or linear map,
+- [`logdetcov`](@ref logdetcov(::AbstractGMRF))`(d)`: the log-determinant of the covariance.
+
+From these, `length`, [`precision_matrix`](@ref), `logpdf`, `sqmahal` and `gradlogpdf`
+follow. Sampling with `rand` additionally needs `Distributions._rand!(rng, d, x)`, which
+fills `x` with a sample, and marginal variances (`var`, `std`) need `var(d)`.
 """
 abstract type AbstractGMRF{T <: Real, L <: Union{LinearMaps.LinearMap{T}, AbstractMatrix{T}}} <: AbstractMvNormal end
 
@@ -82,6 +90,15 @@ length(d::AbstractGMRF) = Base.size(precision_map(d), 1)
 ### Generic derived methods
 invcov(d::AbstractGMRF) = Symmetric(precision_matrix(d))
 cov(::AbstractGMRF) = throw(ArgumentError("Prevented forming dense covariance matrix in memory."))
+
+"""
+    logdetcov(d::AbstractGMRF) -> Real
+
+Log-determinant of the covariance of `d`, i.e. `-logdet(Q)` for its precision `Q`.
+Part of the [`AbstractGMRF`](@ref) interface: every GMRF type implements it, typically from
+the Cholesky factorization of the precision.
+"""
+logdetcov(::AbstractGMRF)
 
 sqmahal(d::AbstractGMRF, x::AbstractVector) = (
     Δ = x - mean(d);
