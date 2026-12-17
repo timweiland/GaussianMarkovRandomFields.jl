@@ -34,3 +34,19 @@ function _get_dirichlet_constraint(grid::Ferrite.Grid{1}, left_val, right_val)
         x -> (x[1] ≈ -1.0) ? left_val : (x[1] ≈ 1.0) ? right_val : 0.0,
     )
 end
+
+"""
+    raises_method_error_for(f, call) -> Bool
+
+Whether `call()` raises a `MethodError` for `f` itself. A missing interface method should be
+reported under its own name, not as a `MethodError` from some generic fallback it fell into
+(e.g. `adjoint` or `iterate`).
+"""
+function raises_method_error_for(f, call)
+    try
+        call()
+    catch e
+        return e isa MethodError && e.f === f
+    end
+    return false
+end

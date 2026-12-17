@@ -29,6 +29,6 @@ struct InterfaceOnlyPreconditioner <: GaussianMarkovRandomFields.AbstractPrecond
     P = InterfaceOnlyPreconditioner()
     @test_throws MethodError ldiv!(zeros(2), P, ones(2))
     @test_throws MethodError ldiv!(P, ones(2))
-    @test_throws MethodError P \ ones(2)
+    @test raises_method_error_for(\, () -> P \ ones(2))
     @test_throws MethodError size(P)
 end

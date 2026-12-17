@@ -13,13 +13,9 @@ Should implement the following methods:
 """
 abstract type AbstractPreconditioner{T} end;
 
-ldiv!(y, P::AbstractPreconditioner, x::AbstractVector) =
-    throw(MethodError(ldiv!, (y, P, x)))
-ldiv!(P::AbstractPreconditioner, x::AbstractVector) =
-    throw(MethodError(ldiv!, (P, x)))
+# Without this, a preconditioner that doesn't implement `\` falls into Base's generic
+# `\(x, y) = adjoint(adjoint(y) / adjoint(x))` and fails on `adjoint` instead of naming `\`.
 \(P::AbstractPreconditioner, x::AbstractVector) =
     throw(MethodError(\, (P, x)))
-
-Base.size(P::AbstractPreconditioner) = throw(MethodError(size, (P,)))
 
 Base.size(P::AbstractPreconditioner, i) = size(P)[i]
