@@ -93,5 +93,5 @@ struct InterfaceOnlyLatentModel <: GaussianMarkovRandomFields.LatentModel end
     @test_throws MethodError constraints(model)
     @test_throws MethodError model_name(model)
     @test_throws MethodError precision_matrix(model)
-    @test_throws MethodError GaussianMarkovRandomFields.mean(model)
+    @test raises_method_error_for(GaussianMarkovRandomFields.mean, () -> GaussianMarkovRandomFields.mean(model))
 end

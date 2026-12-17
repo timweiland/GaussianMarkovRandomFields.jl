@@ -83,8 +83,6 @@ length(d::AbstractGMRF) = Base.size(precision_map(d), 1)
 invcov(d::AbstractGMRF) = Symmetric(precision_matrix(d))
 cov(::AbstractGMRF) = throw(ArgumentError("Prevented forming dense covariance matrix in memory."))
 
-logdetcov(d::AbstractGMRF) = throw(MethodError(logdetcov, (d,)))
-
 sqmahal(d::AbstractGMRF, x::AbstractVector) = (
     Δ = x - mean(d);
     dot(Δ, precision_map(d) * Δ)
@@ -93,9 +91,12 @@ sqmahal!(r::AbstractVector, d::AbstractGMRF, x::AbstractVector) = (r .= sqmahal(
 
 gradlogpdf(d::AbstractGMRF, x::AbstractVector) = -precision_map(d) * (x .- mean(d))
 
+# Without this, `rand` on a GMRF type that doesn't implement `_rand!` recurses through
+# Distributions' sampling methods until the stack overflows.
 _rand!(rng::AbstractRNG, d::AbstractGMRF, x::AbstractVector) =
     throw(MethodError(_rand!, (rng, d, x)))
 
+# Without this, `var` falls into Statistics' generic `var(itr)` and fails on `iterate`.
 var(d::AbstractGMRF) = throw(MethodError(var, (d,)))
 std(d::AbstractGMRF) = sqrt.(var(d))
 

@@ -188,6 +188,6 @@ struct InterfaceOnlyGMRF <: AbstractGMRF{Float64, Matrix{Float64}} end
     d = InterfaceOnlyGMRF()
     @test_throws MethodError precision_map(d)
     @test_throws MethodError logdetcov(d)
-    @test_throws MethodError var(d)
-    @test_throws MethodError Distributions._rand!(Random.default_rng(), d, zeros(2))
+    @test raises_method_error_for(var, () -> var(d))
+    @test raises_method_error_for(Distributions._rand!, () -> Distributions._rand!(Random.default_rng(), d, zeros(2)))
 end
