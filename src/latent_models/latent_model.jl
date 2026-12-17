@@ -108,12 +108,13 @@ Precision matrix of the Gaussian latent prior at hyperparameters `θ`.
 """
 precision_matrix(::LatentModel)
 
+# This fallback stays: without it, `mean` falls into Statistics' generic `mean(itr)` and
+# fails on `iterate`. (The comment sits above the docstring so the docstring stays attached.)
 """
     mean(model::LatentModel; θ...) -> AbstractVector
 
 Mean vector of the Gaussian latent prior at hyperparameters `θ`.
 """
-# Without this, `mean` falls into Statistics' generic `mean(itr)` and fails on `iterate`.
 mean(model::LatentModel; kwargs...) = throw(MethodError(mean, (model,)))
 
 """
