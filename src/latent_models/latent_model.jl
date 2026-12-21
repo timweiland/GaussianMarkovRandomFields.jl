@@ -66,7 +66,7 @@ abstract type NonGaussianLatentPrior <: AbstractLatentPrior end
 
 Number of latent variables in the prior.
 """
-Base.length(prior::AbstractLatentPrior) = throw(MethodError(length, (prior,)))
+Base.length(::AbstractLatentPrior)
 
 function hyperparameters end
 
@@ -108,6 +108,8 @@ Precision matrix of the Gaussian latent prior at hyperparameters `θ`.
 """
 precision_matrix(::LatentModel)
 
+# This fallback stays: without it, `mean` falls into Statistics' generic `mean(itr)` and
+# fails on `iterate`. (The comment sits above the docstring so the docstring stays attached.)
 """
     mean(model::LatentModel; θ...) -> AbstractVector
 

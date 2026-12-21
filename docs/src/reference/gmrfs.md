@@ -6,6 +6,7 @@ GMRF
 ChordalGMRF
 precision_map
 precision_matrix
+GaussianMarkovRandomFields.logdetcov(::AbstractGMRF)
 InformationVector
 information_vector
 ```
